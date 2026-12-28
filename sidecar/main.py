@@ -35,6 +35,7 @@ from .handles import FITZ_LOCK, cached_document, ocr_words
 from .licence import assert_free_layout, layout_canary
 from .models import (
     AnnotateBody,
+    CoveredLettersBody,
     DocBody,
     PageBody,
     PageDataBody,
@@ -43,10 +44,11 @@ from .models import (
     RenderBody,
     SearchBody,
     ToMarkdownBody,
+    WithoutLettersBody,
 )
 from .paths import resolve_allowed
 from .utf8 import utf8_safe
-from . import engine
+from . import covered, engine
 from .engine_state import markdown_state, restore_baseline
 
 # `import pymupdf4llm` above has just left the process in the import-only
@@ -321,6 +323,23 @@ def _size_mb(path: Path) -> float:
         return os.stat(path).st_size / 1e6
     except OSError:
         return -1.0
+
+
+@app.post("/doc/covered-letters")
+def doc_covered_letters(body: CoveredLettersBody) -> dict[str, object]:
+    """Places, never text: see ``covered.py``."""
+    path = resolve_allowed(body.path)
+    with FITZ_LOCK:
+        return {"rows": covered.covered_letters(cached_document(path), body.pages, body.level)}
+
+
+@app.post("/doc/without-letters")
+def doc_without_letters(body: WithoutLettersBody) -> Response:
+    path = resolve_allowed(body.path)
+    with FITZ_LOCK:
+        # The PATH, never a cached Document: the letters are taken out of the handle.
+        pdf, left = covered.without_letters(str(path), {p.page: p.boxes for p in body.pages})
+    return Response(content=pdf, media_type="application/pdf", headers={"X-Pdf-Sidecar-Letters-Left": str(left)})
 
 
 @app.post("/doc/annotate")

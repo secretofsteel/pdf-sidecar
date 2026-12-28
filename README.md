@@ -155,6 +155,8 @@ All are `POST` with a JSON body except `/health`. Every one takes an absolute
 | `/doc/render` | PNG bytes; a `get_pixmap` passthrough |
 | `/doc/to-markdown` | `{markdown}` via pymupdf4llm's free legacy parser |
 | `/doc/annotate` | annotated PDF bytes — the whole document, or a page window (below) |
+| `/doc/covered-letters` | `{rows: [{page, laid, lines} \| {page, error}]}`: letters that stand in a dark place with something dark laid there (below) |
+| `/doc/without-letters` | PDF bytes: a copy without the letters at the places named; `X-Pdf-Sidecar-Letters-Left` says how many it still gives out |
 
 `ocg_count` is the number of optional-content groups the document declares.
 It is a count, not a verdict; see "Page-scoped excerpts" for what makes it
@@ -308,6 +310,23 @@ never changed back. `sidecar/engine_state.py` owns it — restored once at
 import, right after pymupdf4llm is imported, and again after every
 `to_markdown` call. `tests/test_engine_state.py` pins all three states on a
 synthetic table and the real defect on a page of a real document.
+
+## Letters under a black box (contract 6)
+
+A PDF keeps its words when somebody paints over them, and every text call still gives them out. `/doc/covered-letters`
+(`pages`, at most 32, and `level`, 0 to 255: a dot is dark when none of its three colours is over it) answers for each page
+
+- `laid`: what lies there, each with its `kind` (`mark`, `fill`, `line`, `image`), its `box`, `solid` (how much of that box is dark
+  on the drawn page, 0 to 1) and `of_page` (how much of the page it takes);
+- `lines`: the text's lines that hold such a letter, each a list of words, each a list of characters with `box`, `letter` (or a
+  sign), `dark` (how much of its whole place is dark) and `laid` (which of the things could hide it).
+
+These are facts. What counts as blacked out is the caller's to decide, and **no text is in the answer**. A page is drawn only when
+something dark lies on it that could hide a letter; for every other page the look costs a few milliseconds.
+
+`/doc/without-letters` (`pages: [{page, boxes}]`, the boxes of single letters) answers a copy. The text at those places is gone, the
+drawings and pictures stay, and so does the black. The file itself is never written. A mark's own note is emptied, because some
+programs keep the marked words in it.
 
 ## Versioning
 

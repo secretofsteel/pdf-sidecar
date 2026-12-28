@@ -12,7 +12,7 @@ lets the caller decide what they mean.  See README.md for why it exists.
 # constant matches the tag (leading `v` stripped) and skips, loudly and by
 # name, when HEAD carries no tag. (There is no tests/test_version.py; this
 # comment named one for three releases.)
-SIDECAR_VERSION = "0.1.10"
+SIDECAR_VERSION = "0.1.11"
 
 # Wire-contract version.  Any wire-shape change — a field added, removed or
 # retyped, or a status code changed — increments this in BOTH repos in one
@@ -27,4 +27,5 @@ SIDECAR_VERSION = "0.1.10"
 #    "frame") and width (DRAGONAUT Multimodal Spec 1).
 # 5: /doc/page-words gains render_modes, parallel to words: per row the majority text render mode of
 #    the traced characters in the word's box (int), or null when none (DRAGONAUT Spec 4a, guard 1).
-SIDECAR_CONTRACT = 5
+# 6: /doc/covered-letters and /doc/without-letters, both new; nothing that was there changes.
+SIDECAR_CONTRACT = 6

@@ -77,6 +77,26 @@ class PageWordsOcrBody(PageBody):
     language: Literal["eng"]
 
 
+class CoveredLettersBody(PagesBody):
+    # A dot is dark when none of its three colours is over this.
+    level: int = Field(ge=0, le=255)
+
+
+class LettersOnPage(_Body):
+    page: PageIndex
+    boxes: list[Annotated[list[float], Field(min_length=4, max_length=4)]] = Field(min_length=1)
+
+
+class WithoutLettersBody(DocBody):
+    pages: list[LettersOnPage] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _each_page_once(self) -> "WithoutLettersBody":
+        if len({p.page for p in self.pages}) != len(self.pages):
+            raise ValueError("a page is named twice")
+        return self
+
+
 class RenderBody(PageBody):
     clip: list[float] | None = Field(default=None, min_length=4, max_length=4)
     matrix: list[float] | None = Field(default=None, min_length=6, max_length=6)

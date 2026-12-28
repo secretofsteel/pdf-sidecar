@@ -153,7 +153,7 @@ def test_a_slanted_word_over_the_text_is_not_solid(client, root):
         shape.finish(color=None, fill=K)
         shape.commit()
     row = ask(client, make(root, "slanted.pdf", example))[0]
-    assert dark(row) and all(t["solid"] < .9 for t in row["laid"])
+    assert all(t["solid"] < .9 for t in row["laid"])
 
 
 def test_a_word_in_a_form_field_goes_too(client, root):
@@ -208,3 +208,29 @@ def test_both_stay_inside_the_allowed_folders(client, tmp_path_factory):
     outside = make(tmp_path_factory.mktemp("outside"), "x.pdf", COVERS["box"])
     assert client.post("/doc/covered-letters", json={"path": str(outside), "pages": [0], "level": 64}).status_code == 403
     assert client.post("/doc/without-letters", json={"path": str(outside), "pages": [{"page": 0, "boxes": [[1, 2, 3, 4]]}]}).status_code == 403
+
+
+def test_a_scan_with_its_text_is_not_drawn(client, root, monkeypatch):
+    """The page is one picture over the text a reader put there, so nothing that could hide a letter lies there."""
+    from sidecar import covered
+
+    def scan(page, _r):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 140))
+        pix.clear_with(255)
+        pix.set_rect(pymupdf.IRect(10, 10, 60, 50), K)
+        page.insert_image(page.rect, pixmap=pix)
+    path = make(root, "scan.pdf", scan)
+    monkeypatch.setattr(covered, "_Drawn", lambda *a: pytest.fail("the page was drawn"))
+    assert ask(client, path) == [{"page": 0, "laid": [], "lines": []}]
+
+
+def test_a_light_picture_measures_no_letter(client, root, monkeypatch):
+    from sidecar import covered
+
+    def light(page, r):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 10))
+        pix.clear_with(200)
+        page.insert_image(r, pixmap=pix, keep_proportion=False)
+    path = make(root, "light.pdf", light)
+    monkeypatch.setattr(covered, "_lines", lambda page: pytest.fail("the letters were measured"))
+    assert ask(client, path) == [{"page": 0, "laid": [], "lines": []}]

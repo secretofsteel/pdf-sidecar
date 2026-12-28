@@ -317,7 +317,8 @@ A PDF keeps its words when somebody paints over them, and every text call still 
 (`pages`, at most 32, and `level`, 0 to 255: a dot is dark when none of its three colours is over it) answers for each page
 
 - `laid`: what lies there, each with its `kind` (`mark`, `fill`, `line`, `image`), its `box`, `solid` (how much of that box is dark
-  on the drawn page, 0 to 1) and `of_page` (how much of the page it takes);
+  on the drawn page, 0 to 1) and `of_page` (how much of the page it takes). A picture over more than half of the
+  page (a scan) isn't named, nor is a thing whose box is mostly light, unless it is a mark;
 - `lines`: the text's lines that hold such a letter, each a list of words, each a list of characters with `box`, `letter` (or a
   sign), `dark` (how much of its whole place is dark) and `laid` (which of the things could hide it).
 

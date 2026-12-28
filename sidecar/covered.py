@@ -26,6 +26,8 @@ LOGGER = logging.getLogger("sidecar")
 DPI = 144
 # A rule of a table is no cover.  Points.
 THINNEST = 3.0
+# A place, or a thing's box, is a dark one from here on.  How dark it has to be to count as covered is the caller's to say.
+HALF = 0.5
 # Marks that can hide what is under them; a link, a text note or a form field can't.
 MARKS = {
     pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE,
@@ -71,9 +73,12 @@ def _laid(page: pymupdf.Page, level: int) -> list[tuple[int, str, tuple[float, f
                     x0, x1 = x0 - h, x1 + h
                 out.append((seq, "line", (x0, y0, x1, y1)))
     if page.get_images():
+        # A picture over more than half of the page is a scan or a title page's photo; to find that out by drawing it takes half a second.
+        area = abs(page.rect.get_area())
         out += [
             (i, "image", tuple(b)) for i, (kind, b) in enumerate(page.get_bboxlog())
             if kind in ("fill-image", "fill-imgmask") and min(b[2] - b[0], b[3] - b[1]) >= THINNEST
+            and (b[2] - b[0]) * (b[3] - b[1]) <= HALF * area
         ]
     return out
 
@@ -173,6 +178,11 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
     if clip.is_empty:
         return empty
     drawn, area = _Drawn(page, level, clip), abs(bounds.get_area()) or 1.0
+    # What is mostly paper goes before any letter is measured.  Only a mark may be thin in a large box: a pen's line.
+    solid = {t: drawn.share(t[2]) for t in laid}
+    laid = [t for t in laid if t[1] == "mark" or solid[t] >= HALF]
+    if not laid:
+        return empty
     grid: dict[tuple[int, int], list] = {}
     for c in letters:
         grid.setdefault((int(c[0] // 6), int(c[1] // 6)), []).append(c)
@@ -191,7 +201,7 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
                     # The whole place across the line, side bearings and all: a printed letter always leaves light there.
                     place = (x0, y0 + 0.2 * h, x1, y1 - 0.2 * h) if abs(dx) > 0.7 else (x0 + 0.2 * w, y0, x1 - 0.2 * w, y1)
                     share = drawn.share(place)
-                    if share > 0.5:
+                    if share > HALF:
                         at = _nearest(grid, cx, cy)
                         over = [
                             n for n, (seq, kind, b) in enumerate(laid)
@@ -206,9 +216,9 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
         return empty
     return {
         "laid": [
-            {"kind": kind, "box": list(b), "solid": round(drawn.share(b), 3),
+            {"kind": kind, "box": list(b), "solid": round(solid[seq, kind, b], 3),
              "of_page": round(max(0.0, (b[2] - b[0]) * (b[3] - b[1])) / area, 3)}
-            for _, kind, b in laid
+            for seq, kind, b in laid
         ],
         "lines": lines,
     }

@@ -144,6 +144,14 @@ def test_the_facts_of_what_lies_there(client, root):
     assert all(c["letter"] for w in row["lines"][0][:-1] for c in w) and not row["lines"][0][-1][-1]["letter"]
 
 
+def test_a_box_between_two_dots_is_solid(client, root):
+    """Its edges are drawn grey, wherever it begins: that says nothing about how solid it is."""
+    for n in range(8):
+        path = make(root, f"edge-{n}.pdf", lambda p, r: p.draw_line((r.x0, 97 + n * .07), (r.x1, 97 + n * .07), color=K, width=8.2))
+        row = ask(client, path)[0]
+        assert [t["solid"] for t in row["laid"]] == [1.0], n
+
+
 def test_a_slanted_word_over_the_text_is_not_solid(client, root):
     def example(page, _r):
         at = pymupdf.Point(60, 300)

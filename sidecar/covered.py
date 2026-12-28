@@ -179,7 +179,8 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
         return empty
     drawn, area = _Drawn(page, level, clip), abs(bounds.get_area()) or 1.0
     # What is mostly paper goes before any letter is measured.  Only a mark may be thin in a large box: a pen's line.
-    solid = {t: drawn.share(t[2]) for t in laid}
+    # Without the outermost half point: a box's edge falls between two dots and is drawn grey, a tenth of a low box.
+    solid = {t: drawn.share((t[2][0] + 0.5, t[2][1] + 0.5, t[2][2] - 0.5, t[2][3] - 0.5)) for t in laid}
     laid = [t for t in laid if t[1] == "mark" or solid[t] >= HALF]
     if not laid:
         return empty

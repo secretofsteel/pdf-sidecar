@@ -44,6 +44,25 @@ def ink(page, r):
     annot.update()
 
 
+def flat_pen(page, r, *, straight):
+    """As a printer writes a pen's stroke: one path of short lines, or of curves."""
+    shape, y, n = page.new_shape(), (r.y0 + r.y1) / 2, 12
+    at = [pymupdf.Point(r.x0 + 6 + (r.width - 12) * k / n, y + (0 if straight else (-1) ** k)) for k in range(n + 1)]
+    if straight:
+        shape.draw_polyline(at)
+    else:
+        for a, b in zip(at, at[1:]):
+            shape.draw_bezier(a, a + (2, 0), b - (2, 0), b)
+    shape.finish(color=K, width=r.height + 2, lineCap=1, lineJoin=1, closePath=False)
+    shape.commit()
+
+
+def halves(page, r):
+    y = (r.y0 + r.y1) / 2
+    page.draw_rect((r.x0, r.y0, r.x1, y), color=None, fill=K)
+    page.draw_rect((r.x0, y, r.x1, r.y1), color=None, fill=K)
+
+
 def two_in_one(page, r):
     shape = page.new_shape()
     shape.draw_rect(r)
@@ -69,6 +88,11 @@ COVERS = {
     "pen": ink,
     "picture": picture,
     "ground behind black letters": lambda p, r: p.draw_rect(r, color=K, fill=K, overlay=False),
+}
+COVERS |= {
+    "pen, printed flat": lambda p, r: flat_pen(p, r, straight=True),
+    "wavy pen, printed flat": lambda p, r: flat_pen(p, r, straight=False),
+    "two boxes that meet in the line": halves,
 }
 HARMLESS = {
     "nothing": None,
@@ -161,7 +185,7 @@ def test_a_slanted_word_over_the_text_is_not_solid(client, root):
         shape.finish(color=None, fill=K)
         shape.commit()
     row = ask(client, make(root, "slanted.pdf", example))[0]
-    assert all(t["solid"] < .9 for t in row["laid"])
+    assert all(t["solid"] < .7 for t in row["laid"])
 
 
 def test_a_word_in_a_form_field_goes_too(client, root):
@@ -177,6 +201,57 @@ def test_a_word_in_a_form_field_goes_too(client, root):
     assert len(dark(rows[0])) == len("Hidden")
     clean, left = take_out(client, path, rows)
     assert left == 0 and " ".join(clean[0].get_text().split()) == f"{LINE} The next line stays as it is."
+
+
+@pytest.mark.parametrize("a_tag_for_each_word", [True, False])
+def test_a_tags_own_text_is_not_called_gone(client, root, a_tag_for_each_word):
+    """Word processors write a word twice: as letters, and as the text of the tag around them.  A tag over several words stays when its letters
+    go; the service must not say that nothing is left."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 400), "The master is ", fontsize=11)
+    parts = [("Captain ", 180), ("Example", 221)] if a_tag_for_each_word else [("Captain Example", 180)]
+    stream = "".join(f"/Span <</ActualText ({t})>> BDC BT /helv 11 Tf 1 0 0 1 {x} 442 Tm ({t}) Tj ET EMC\n" for t, x in parts)
+    xref = doc.get_new_xref()
+    doc.update_object(xref, "<<>>")
+    doc.update_stream(xref, stream.encode())
+    doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in [*page.get_contents(), xref]) + "]")
+    doc[0].draw_rect((178, 388, 270, 404), color=K, fill=K)
+    path = root / f"tag-{a_tag_for_each_word}.pdf"
+    doc.save(str(path))
+    rows = ask(client, path)
+    assert len(dark(rows[0])) >= 14
+    clean, left = take_out(client, path, rows)
+    text = clean[0].get_text()
+    assert (left == 0) == ("Captain" not in text and "Example" not in text)
+    assert left == 0 if a_tag_for_each_word else left > 0
+
+
+def test_a_word_that_also_stands_elsewhere_may_stay_there(client, root):
+    path = make(root, "twice.pdf", lambda p, r: (p.insert_text((72, 300), "Captain Example signed.", fontsize=12), COVERS["box"](p, r)))
+    clean, left = take_out(client, path, ask(client, path))
+    assert left == 0 and clean[0].get_text().count("Captain Example") == 1
+
+
+def test_a_plan_of_three_metres_is_drawn_within_bounds(client, root, monkeypatch):
+    from sidecar import covered
+    sizes, real = [], covered._Drawn
+
+    class Seen(real):
+        def __init__(self, *a):
+            super().__init__(*a)
+            sizes.append(self.width * self.height)
+    monkeypatch.setattr(covered, "_Drawn", Seen)
+    doc = pymupdf.open()
+    page = doc.new_page(width=8504, height=2835)
+    page.insert_text((72, 100), LINE, fontsize=12)
+    page.draw_rect(page.search_for("Captain Example")[0], color=K, fill=K)
+    page.insert_text((8000, 2700), "Hidden", fontsize=12)
+    page.draw_rect(page.search_for("Hidden")[0], color=K, fill=K)
+    path = root / "plan.pdf"
+    doc.save(str(path))
+    rows = ask(client, path)
+    assert sizes and sizes[0] <= covered.PIXELS * 1.01 and len(dark(rows[0])) == len("CaptainExampleHidden")
 
 
 def test_the_marks_own_note_goes(client, root):

@@ -15,6 +15,8 @@ Both are called with ``handles.FITZ_LOCK`` held, like everything in ``engine``.
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from typing import Any
 
 import pymupdf
@@ -24,6 +26,8 @@ from .errors import DocumentFault, fault_detail
 LOGGER = logging.getLogger("sidecar")
 
 DPI = 144
+# Of the largest drawing, 144 dots an inch for up to an A1 sheet; a plan of three metres would take half a gigabyte.
+PIXELS = 25_000_000
 # A rule of a table is no cover.  Points.
 THINNEST = 3.0
 # A place, or a thing's box, is a dark one from here on.  How dark it has to be to count as covered is the caller's to say.
@@ -62,6 +66,11 @@ def _laid(page: pymupdf.Page, level: int) -> list[tuple[int, str, tuple[float, f
         width = d.get("width") or 0.0
         if line is not None and max(line) <= dark and width >= THINNEST:
             h = width / 2
+            if len(d["items"]) > 1 or d["items"][0][0] == "c":
+                # A pen's stroke that was printed flat: a curve, or many short lines.  Its box is mostly paper, as a pen mark's is.
+                r = d["rect"]
+                out.append((seq, "pen", (r[0] - h, r[1] - h, r[2] + h, r[3] + h)))
+                continue
             for it in d["items"]:
                 if it[0] != "l":
                     continue
@@ -88,8 +97,10 @@ class _Drawn:
 
     def __init__(self, page: pymupdf.Page, level: int, clip: pymupdf.Rect) -> None:
         self._turn = page.rotation_matrix          # text and drawings stand in the unrotated page, the picture doesn't
-        self._zoom = DPI / 72
-        pix = page.get_pixmap(dpi=DPI, colorspace=pymupdf.csRGB, alpha=False, clip=(clip * self._turn).normalize())
+        self._zoom = min(DPI / 72, (PIXELS / max(clip.get_area(), 1.0)) ** 0.5)
+        pix = page.get_pixmap(
+            matrix=pymupdf.Matrix(self._zoom, self._zoom), colorspace=pymupdf.csRGB, alpha=False, clip=(clip * self._turn).normalize()
+        )
         self._x, self._y, self.width, self.height = pix.x, pix.y, pix.width, pix.height
         self._stride = pix.stride
         # A dot is dark when all its three colours are: 1 for each colour that is.
@@ -165,8 +176,14 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
     if not laid:
         return empty
     # Nearly every page ends here or above, and nothing was drawn: a logo or the dark ground of a table's heading hides nothing.
-    letters = _drawn_letters(page, level)
-    laid = [t for t in laid if any(_inside(t[2], c[0], c[1]) and _hides(t[0], t[1], c) for c in letters)]
+    # Three points of room above and below: a letter's middle is measured here by its drawing and further down by its line.
+    letters = sorted(_drawn_letters(page, level), key=lambda c: c[1])
+    heights = [c[1] for c in letters]
+    laid = [
+        t for t in laid
+        if any(t[2][0] <= c[0] <= t[2][2] and _hides(t[0], t[1], c)
+               for c in letters[bisect_left(heights, t[2][1] - 3):bisect_right(heights, t[2][3] + 3)])
+    ]
     if not laid:
         return empty
     bounds = page.rect * page.derotation_matrix
@@ -178,10 +195,10 @@ def _page_row(page: pymupdf.Page, level: int) -> dict[str, Any]:
     if clip.is_empty:
         return empty
     drawn, area = _Drawn(page, level, clip), abs(bounds.get_area()) or 1.0
-    # What is mostly paper goes before any letter is measured.  Only a mark may be thin in a large box: a pen's line.
+    # What is mostly paper goes before any letter is measured.  Only a mark or a pen's stroke may be thin in a large box.
     # Without the outermost half point: a box's edge falls between two dots and is drawn grey, a tenth of a low box.
     solid = {t: drawn.share((t[2][0] + 0.5, t[2][1] + 0.5, t[2][2] - 0.5, t[2][3] - 0.5)) for t in laid}
-    laid = [t for t in laid if t[1] == "mark" or solid[t] >= HALF]
+    laid = [t for t in laid if t[1] in ("mark", "pen") or solid[t] >= HALF]
     if not laid:
         return empty
     grid: dict[tuple[int, int], list] = {}
@@ -248,18 +265,57 @@ def _spot(box) -> pymupdf.Rect:
     return pymupdf.Rect(x - w, y - h, x + w, y + h)
 
 
-def _take_out(page: pymupdf.Page, boxes: list[list[float]]) -> int:
-    """Takes the letters out and answers how many are still there."""
+class _Places:
+    """The middles of letters, to ask whether a letter stands at one of them."""
+
+    def __init__(self, boxes) -> None:
+        self._cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
+        for b in boxes:
+            x, y = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            self._cells.setdefault((int(x), int(y)), []).append((x, y))
+
+    def __contains__(self, box) -> bool:
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        return any(
+            abs(x - cx) < 0.3 and abs(y - cy) < 0.3
+            for i in (-1, 0, 1) for j in (-1, 0, 1) for cx, cy in self._cells.get((int(x) + i, int(y) + j), ())
+        )
+
+
+def _hidden(page: pymupdf.Page, boxes: list[list[float]]) -> dict[str, int]:
+    """The covered pieces of the page's words, three letters and more, and how often each may still be on the page afterwards."""
+    places = _Places(boxes)
+    pieces: Counter = Counter()
+    for _, words in _lines(page):
+        for word in words:
+            run = ""
+            for ch in [*word, None]:
+                if ch is not None and ch["bbox"] in places:
+                    run += ch["c"]
+                else:
+                    if len(run) >= 3:
+                        pieces[run] += 1
+                    run = ""
+    text = _together(page)
+    return {piece: max(text.count(piece) - n, 0) for piece, n in pieces.items()}
+
+
+def _together(page: pymupdf.Page) -> str:
+    return "".join(page.get_text().split())
+
+
+def _take_out(page: pymupdf.Page, boxes: list[list[float]], may_stay: dict[str, int]) -> int:
+    """Takes the letters out and answers how many are still there: at their places, or anywhere else as the same words.  Some programs write
+    a word twice, as drawn letters and as a tag's own text, and the tag's stays when its letters go."""
     for box in boxes:
         page.add_redact_annot(_spot(box), fill=False, cross_out=False)
     page.apply_redactions(
         images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE, text=pymupdf.PDF_REDACT_TEXT_REMOVE
     )
-    centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
-    held = [
-        ch["bbox"] for _, words in _lines(page) for word in words for ch in word
-    ]
-    return sum(any(abs((b[0] + b[2]) / 2 - x) < 0.3 and abs((b[1] + b[3]) / 2 - y) < 0.3 for b in held) for x, y in centres)
+    held = _Places(ch["bbox"] for _, words in _lines(page) for word in words for ch in word)
+    left = sum(box in held for box in boxes)
+    text = _together(page)
+    return left + sum(len(piece) for piece, n in may_stay.items() if text.count(piece) > n)
 
 
 def without_letters(path: str, wanted: dict[int, list[list[float]]]) -> tuple[bytes, int]:
@@ -275,20 +331,20 @@ def without_letters(path: str, wanted: dict[int, list[list[float]]]) -> tuple[by
         raise DocumentFault(fault_detail(exc)) from exc
     try:
         try:
-            left = 0
+            left, may_stay = 0, {pno: _hidden(doc[pno], boxes) for pno, boxes in wanted.items()}
             for pno, boxes in wanted.items():
                 page = doc[pno]
                 for annot in page.annots() or ():
                     if any(annot.rect.contains(_spot(b)) for b in boxes):
                         for key in ("Contents", "RC"):
                             doc.xref_set_key(annot.xref, key, "null")
-                left += _take_out(page, boxes)
+                left += _take_out(page, boxes, may_stay[pno])
             if left:
                 doc.bake()
                 held = doc.tobytes()          # opened anew: the open pages don't know yet that the fields are theirs
                 doc.close()
                 doc = pymupdf.open("pdf", held)
-                left = sum(_take_out(doc[pno], boxes) for pno, boxes in wanted.items())
+                left = sum(_take_out(doc[pno], boxes, may_stay[pno]) for pno, boxes in wanted.items())
             return doc.tobytes(garbage=3, deflate=True), left
         except DocumentFault:
             raise

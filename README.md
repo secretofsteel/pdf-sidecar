@@ -316,9 +316,10 @@ synthetic table and the real defect on a page of a real document.
 A PDF keeps its words when somebody paints over them, and every text call still gives them out. `/doc/covered-letters`
 (`pages`, at most 32, and `level`, 0 to 255: a dot is dark when none of its three colours is over it) answers for each page
 
-- `laid`: what lies there, each with its `kind` (`mark`, `fill`, `line`, `image`), its `box`, `solid` (how much of that box is dark
+- `laid`: what lies there, each with its `kind` (`mark`, `pen`, `fill`, `line`, `image`), its `box`, `solid` (how much of that box is dark
   on the drawn page, 0 to 1) and `of_page` (how much of the page it takes). A picture over more than half of the
-  page (a scan) isn't named, nor is a thing whose box is mostly light, unless it is a mark;
+  page (a scan) isn't named, nor is a thing whose box is mostly light, unless it is a mark or a
+  pen's stroke;
 - `lines`: the text's lines that hold such a letter, each a list of words, each a list of characters with `box`, `letter` (or a
   sign), `dark` (how much of its whole place is dark) and `laid` (which of the things could hide it).
 
@@ -327,7 +328,8 @@ something dark lies on it that could hide a letter; for every other page the loo
 
 `/doc/without-letters` (`pages: [{page, boxes}]`, the boxes of single letters) answers a copy. The text at those places is gone, the
 drawings and pictures stay, and so does the black. The file itself is never written. A mark's own note is emptied, because some
-programs keep the marked words in it.
+programs keep the marked words in it. `X-Pdf-Sidecar-Letters-Left` also counts a covered word that is still given out from somewhere else, such as a tag's own
+text (`ActualText`): with anything but 0 the copy mustn't be used.
 
 ## Versioning
 

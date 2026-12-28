@@ -57,8 +57,16 @@ def flat_pen(page, r, *, straight):
     shape.commit()
 
 
-def halves(page, r):
-    y = (r.y0 + r.y1) / 2
+def one_curve(page, r):
+    shape, y = page.new_shape(), (r.y0 + r.y1) / 2
+    shape.draw_bezier((r.x0 + 6, y), (r.x0 + 30, y - 1), (r.x1 - 30, y + 1), (r.x1 - 6, y))
+    shape.finish(color=K, width=r.height + 2, lineCap=1, closePath=False)
+    shape.commit()
+
+
+def halves(page, r, at=0.5):
+    """A letter has two middles, over a point apart: that of its drawing and that of its place in the line."""
+    y = r.y0 + r.height * at
     page.draw_rect((r.x0, r.y0, r.x1, y), color=None, fill=K)
     page.draw_rect((r.x0, y, r.x1, r.y1), color=None, fill=K)
 
@@ -92,7 +100,9 @@ COVERS = {
 COVERS |= {
     "pen, printed flat": lambda p, r: flat_pen(p, r, straight=True),
     "wavy pen, printed flat": lambda p, r: flat_pen(p, r, straight=False),
+    "one curve, printed flat": one_curve,
     "two boxes that meet in the line": halves,
+    "two boxes that meet between a letter's two middles": lambda p, r: halves(p, r, at=0.54),
 }
 HARMLESS = {
     "nothing": None,
